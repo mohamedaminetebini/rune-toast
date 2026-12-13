@@ -1,0 +1,24 @@
+[package]
+name = "rune-toast"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/mohamedaminetebini/rune-toast"
+description = "Toast notices for Rune"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "0832da482613392483fbe383465cf6ed15ac66f5" }
+
+# Cargo does not inherit a dependency's patches; keep these at the same rev as `rune`.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "0832da482613392483fbe383465cf6ed15ac66f5" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "0832da482613392483fbe383465cf6ed15ac66f5" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "0832da482613392483fbe383465cf6ed15ac66f5" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "0832da482613392483fbe383465cf6ed15ac66f5" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "0832da482613392483fbe383465cf6ed15ac66f5" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
