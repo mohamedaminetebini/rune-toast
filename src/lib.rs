@@ -1,13 +1,14 @@
 //! A toast for [Rune](https://github.com/anomalyco/rune): a short notice that leaves by itself,
 //! with at most one thing to do about it.
 //!
-//! Keep a [`Toasts`] in your state, call [`Toasts::tick`] from your app's `poll`, and place what
-//! [`view`] returns wherever you like.
+//! Keep a [`Toasts`] in your state, call [`Toasts::tick`] from your app's `poll`, and add what
+//! [`view`] returns as the last child of your root element.
 
 use std::time::Duration;
 
-use rune::color::hex;
-use rune::{Color, El, TextStyle, Tx, row, text};
+use rune::color::oklch;
+use rune::tok;
+use rune::{Color, El, Family, TextStyle, Tx, col, row, text};
 
 /// An error takes longer to read than a notice, so it stays at least this long.
 const ERROR_SECS: f64 = 8.0;
@@ -15,18 +16,55 @@ const ERROR_SECS: f64 = 8.0;
 /// What a toast's button does.
 pub type Act<S> = fn(&mut S, &mut Tx);
 
+/// Where toasts appear.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Position {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    CenterLeft,
+    Center,
+    CenterRight,
+    BottomLeft,
+    BottomCenter,
+    #[default]
+    BottomRight,
+}
+
+impl Position {
+    /// Every position, row by row from the top left.
+    pub const ALL: [Position; 9] = [
+        Position::TopLeft,
+        Position::TopCenter,
+        Position::TopRight,
+        Position::CenterLeft,
+        Position::Center,
+        Position::CenterRight,
+        Position::BottomLeft,
+        Position::BottomCenter,
+        Position::BottomRight,
+    ];
+
+    /// Which third of the window, across and down: 0, 1 or 2.
+    fn cell(self) -> (usize, usize) {
+        let at = self as usize;
+        (at % 3, at / 3)
+    }
+}
+
 /// One notice.
 pub struct Toast<S> {
     text: String,
     action: Option<(String, Act<S>)>,
     secs: Option<f64>,
     error: bool,
+    position: Option<Position>,
 }
 
 impl<S> Toast<S> {
     /// A notice that stays for the time chosen in [`Toasts::secs`].
     pub fn new(text: impl Into<String>) -> Self {
-        Toast { text: text.into(), action: None, secs: None, error: false }
+        Toast { text: text.into(), action: None, secs: None, error: false, position: None }
     }
 
     /// Something that went wrong: marked, wrapped, and shown for at least eight seconds.
@@ -46,6 +84,12 @@ impl<S> Toast<S> {
         self
     }
 
+    /// Appears here instead of the usual place.
+    pub fn at(mut self, position: Position) -> Self {
+        self.position = Some(position);
+        self
+    }
+
     /// Stays until it is dismissed.
     pub fn sticky(self) -> Self {
         self.secs(f64::INFINITY)
@@ -56,6 +100,12 @@ impl<S> Toast<S> {
 pub struct Toasts<S> {
     /// How long a toast stays, in seconds, unless it says otherwise.
     pub secs: f64,
+    /// Where toasts appear, unless one says otherwise.
+    pub position: Position,
+    /// The space between a toast and the edge it sits by.
+    pub margin: f32,
+    /// Room taken by your own bars, to stay clear of: top, right, bottom, left.
+    pub insets: [f32; 4],
     current: Option<Toast<S>>,
     /// When the current one leaves; unset until the first tick, and again while held.
     until: Option<f64>,
@@ -70,7 +120,15 @@ impl<S> Default for Toasts<S> {
 
 impl<S> Toasts<S> {
     pub fn new(secs: f64) -> Self {
-        Toasts { secs, current: None, until: None, held: false }
+        Toasts {
+            secs,
+            position: Position::default(),
+            margin: 16.0,
+            insets: [0.0; 4],
+            current: None,
+            until: None,
+            held: false,
+        }
     }
 
     /// Shows it in place of any other.
@@ -113,46 +171,77 @@ impl<S> Toasts<S> {
     }
 }
 
-/// How a toast looks.
-#[derive(Clone, Copy)]
+/// How a toast looks. Pass another one to [`view`] and it changes at once, so it can follow your
+/// app's theme: start from [`Theme::light`], [`Theme::dark`] or [`Theme::of`] and set any field.
+#[derive(Clone, Copy, Debug)]
 pub struct Theme {
     pub width: f32,
+    pub radius: f32,
     pub fill: Color,
     pub border: Color,
+    pub border_width: f32,
+    /// The border of an error.
     pub error: Color,
     pub text: Color,
+    /// The cross.
     pub muted: Color,
+    /// The action button, and what it turns to under the pointer.
     pub button: Color,
-    pub radius: f32,
+    pub button_hover: Color,
+    pub button_text: Color,
+    pub family: Family,
+}
+
+impl Theme {
+    /// Rune's own light or dark colours. `Theme::of(cx.system_dark())` follows the system.
+    pub fn of(dark: bool) -> Self {
+        let t = tok::theme(dark);
+        let ink = if dark { Color::WHITE } else { Color::BLACK };
+        Theme {
+            width: 340.0,
+            radius: 12.0,
+            fill: t.card,
+            border: ink.alpha(0.16),
+            border_width: 1.0,
+            error: if dark { oklch(0.75, 0.14, 25.0) } else { oklch(0.55, 0.19, 25.0) },
+            text: t.text,
+            muted: t.text_secondary,
+            button: ink.alpha(0.08),
+            button_hover: ink.alpha(0.14),
+            button_text: t.text,
+            family: Family::Sans,
+        }
+    }
+
+    pub fn light() -> Self {
+        Theme::of(false)
+    }
+
+    pub fn dark() -> Self {
+        Theme::of(true)
+    }
 }
 
 impl Default for Theme {
     fn default() -> Self {
-        let colour = |code| hex(code).unwrap_or(Color::WHITE);
-        Theme {
-            width: 340.0,
-            fill: colour("#262626"),
-            border: colour("#4a4a4a"),
-            error: colour("#f28b82"),
-            text: colour("#f2f2f2"),
-            muted: colour("#a8a8a8"),
-            button: colour("#363636"),
-            radius: 12.0,
-        }
+        Theme::dark()
     }
 }
 
-/// The toast on screen, if any. `of` finds the [`Toasts`] in your state again when it is pressed.
+/// The toast on screen, if any, in its place. `of` finds the [`Toasts`] in your state again when it
+/// is pressed.
 ///
-/// The element is [`Theme::width`] wide and as tall as its text needs. It is keyed `toast`, its
-/// button `toast-action` and its cross `toast-close`.
+/// What comes back covers its parent and lets the pointer through everywhere but the toast: add it
+/// as the last child of your root element. The toast is keyed `toast`, its button `toast-action`
+/// and its cross `toast-close`.
 pub fn view<S: 'static>(
     toasts: &Toasts<S>,
     of: fn(&mut S) -> &mut Toasts<S>,
     theme: &Theme,
 ) -> Option<El> {
     let toast = toasts.current.as_ref()?;
-    let style = |weight| TextStyle::new(13.0, weight);
+    let family = theme.family;
+    let style = move |weight| TextStyle::new(13.0, weight).family(family);
     let close = row()
         .key("toast-close")
         .role("button")
@@ -176,8 +265,8 @@ pub fn view<S: 'static>(
             .center()
             .radius(8.0)
             .fill(theme.button)
-            .hover_fill(theme.border)
-            .child(text(name.clone()).font(style(500.0)).color(theme.text))
+            .hover_fill(theme.button_hover)
+            .child(text(name.clone()).font(style(500.0)).color(theme.button_text))
             .on_press(move |s: &mut S, tx: &mut Tx| {
                 of(s).dismiss();
                 act(s, tx);
@@ -189,37 +278,50 @@ pub fn view<S: 'static>(
     } else {
         words.font(style(500.0)).truncate()
     };
-    Some(
-        row()
-            .key("toast")
-            .role(if toast.error { "alert" } else { "status" })
-            .w(theme.width)
-            .min_h(48.0)
-            .py(8.0)
-            .px(12.0)
-            .gap(8.0)
-            .items_center()
-            .radius(theme.radius)
-            .fill(theme.fill)
-            .border(1.0, if toast.error { theme.error } else { theme.border })
-            .hit()
-            // It does not leave from under the pointer.
-            .on_hover_change(move |s: &mut S, over, _| of(s).held = over)
-            .child(words.grow(1.0).min_w(0.0))
-            .children(button)
-            .child(close),
-    )
+    let card = row()
+        .key("toast")
+        .role(if toast.error { "alert" } else { "status" })
+        .w(theme.width)
+        .min_h(48.0)
+        .py(8.0)
+        .px(12.0)
+        .gap(8.0)
+        .items_center()
+        .radius(theme.radius)
+        .fill(theme.fill)
+        .border(theme.border_width, if toast.error { theme.error } else { theme.border })
+        .hit()
+        // It does not leave from under the pointer.
+        .on_hover_change(move |s: &mut S, over, _| of(s).held = over)
+        .child(words.grow(1.0).min_w(0.0))
+        .children(button)
+        .child(close);
+    let (across, down) = toast.position.unwrap_or(toasts.position).cell();
+    let [top, right, bottom, left] = toasts.insets.map(|inset| inset + toasts.margin);
+    let layer = col().absolute(0.0, 0.0).w_full().h_full().pt(top).pr(right).pb(bottom).pl(left);
+    let layer = match across {
+        0 => layer.items_start(),
+        1 => layer.items_center(),
+        _ => layer.items_end(),
+    };
+    let layer = match down {
+        0 => layer.justify_start(),
+        1 => layer.justify_center(),
+        _ => layer.justify_end(),
+    };
+    Some(layer.child(card))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Cx, Env, Runtime, col, el};
+    use rune::{Cx, Env, Runtime, el};
 
     #[derive(Default)]
     struct State {
         toasts: Toasts<State>,
         undone: bool,
+        pressed: bool,
     }
 
     fn of(s: &mut State) -> &mut Toasts<State> {
@@ -227,7 +329,17 @@ mod tests {
     }
 
     fn screen(s: &State, _: &mut Cx<State>) -> El {
-        col().size(600.0, 400.0).child(el()).children(view(&s.toasts, of, &Theme::default()))
+        // A button in the middle, under the toasts' layer.
+        let under = el()
+            .key("under")
+            .role("button")
+            .size(60.0, 30.0)
+            .on_press(|s: &mut State| s.pressed = true);
+        col().size(600.0, 400.0).center().child(under).children(view(
+            &s.toasts,
+            of,
+            &Theme::default(),
+        ))
     }
 
     fn app() -> Runtime<State> {
@@ -263,6 +375,36 @@ mod tests {
         click(&mut rt, "toast-action");
         assert!(rt.state.undone);
         assert_eq!(rt.state.toasts.showing(), None);
+    }
+
+    #[test]
+    fn each_position_puts_it_in_its_own_place() {
+        let mut rt = app();
+        for position in Position::ALL {
+            rt.update(|s, _| s.toasts.show(Toast::new("here").at(position)));
+            settle(&mut rt);
+            let (x, y) = rt.find("toast").unwrap();
+            let (across, down) = position.cell();
+            assert!((x - [186.0, 300.0, 414.0][across]).abs() < 2.0, "{position:?} x {x}");
+            assert!((y - [40.0, 200.0, 360.0][down]).abs() < 2.0, "{position:?} y {y}");
+        }
+        rt.update(|s, _| {
+            s.toasts.position = Position::TopRight;
+            s.toasts.insets = [50.0, 0.0, 0.0, 0.0];
+            s.toasts.show(Toast::new("usual"));
+        });
+        settle(&mut rt);
+        let (x, y) = rt.find("toast").unwrap();
+        assert!((x - 414.0).abs() < 2.0 && (y - 90.0).abs() < 2.0, "{x} {y}");
+    }
+
+    #[test]
+    fn the_rest_of_the_window_still_takes_the_pointer() {
+        let mut rt = app();
+        rt.update(|s, _| s.toasts.show(Toast::new("in the corner")));
+        settle(&mut rt);
+        click(&mut rt, "under");
+        assert!(rt.state.pressed);
     }
 
     #[test]

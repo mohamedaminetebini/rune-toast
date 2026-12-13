@@ -7,7 +7,8 @@ Not affiliated with Rune.
 - Leaves after a time you choose, for all toasts or for one
 - Error style, and sticky toasts that stay until dismissed
 - Stays while the pointer is on it
-- Themeable
+- Nine positions, for all toasts or for one, clear of your own bars
+- Light, dark or your own colours, following your app as it changes
 
 **Status:** early (0.1). The API may change between minor versions.
 
@@ -47,11 +48,31 @@ state.toasts.show(Toast::error("Could not save").sticky());
 // In poll, so it can leave.
 state.toasts.tick(now, tx)
 
-// In view. You choose where it goes.
-let toast = rune_toast::view(&state.toasts, |s| &mut s.toasts, &Theme::default());
+// In view, as the last child of your root element.
+root.children(rune_toast::view(&state.toasts, |s| &mut s.toasts, &Theme::of(cx.system_dark())))
 ```
 
-`cargo run --example basic` shows each kind.
+## Position
+
+```rust
+state.toasts.position = Position::TopCenter;           // all toasts
+state.toasts.show(Toast::new("Here").at(Position::Center)); // only this one
+state.toasts.insets = [48.0, 0.0, 28.0, 0.0];          // stay clear of your bars
+```
+
+`TopLeft`, `TopCenter`, `TopRight`, `CenterLeft`, `Center`, `CenterRight`, `BottomLeft`,
+`BottomCenter`, `BottomRight` (the default).
+
+## Theme
+
+The theme is read each time the view is built, so pick it from your state:
+
+```rust
+let theme = Theme::of(!state.light);                       // Rune's light or dark
+let mine = Theme { fill: brand.surface, radius: 6.0, ..theme }; // or your own
+```
+
+`cargo run --example basic` shows each kind, position and theme.
 
 ## License
 
